@@ -1,0 +1,59 @@
+name: Build macOS
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure (Apple Silicon + Intel)
+        run: >
+          cmake -S . -B build
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+          -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+
+      - name: Build
+        run: cmake --build build --config Release -j 4
+
+      - name: Ad-hoc sign
+        run: |
+          codesign --force --deep -s - build/Ralentir_artefacts/Release/AU/Ralentir.component
+          codesign --force --deep -s - build/Ralentir_artefacts/Release/VST3/Ralentir.vst3
+
+      - name: Validate AU (auval)
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R build/Ralentir_artefacts/Release/AU/Ralentir.component ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar || true
+          sleep 2
+          auval -v aufx Rlnt Duno
+
+      - name: Package
+        run: |
+          mkdir -p dist/Ralentir
+          cp -R build/Ralentir_artefacts/Release/AU/Ralentir.component dist/Ralentir/
+          cp -R build/Ralentir_artefacts/Release/VST3/Ralentir.vst3 dist/Ralentir/
+          cd dist && ditto -c -k --keepParent Ralentir Ralentir-mac.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ralentir-mac
+          path: dist/Ralentir-mac.zip
+
+      - name: Publish "latest" release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest -y --cleanup-tag || true
+          gh release create latest dist/Ralentir-mac.zip \
+            --title "Ralentir - derniere version" \
+            --notes "Build automatique du commit ${GITHUB_SHA::7}"
