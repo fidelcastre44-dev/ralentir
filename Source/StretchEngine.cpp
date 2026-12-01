@@ -19,6 +19,9 @@ void StretchEngine::prepare (double sampleRate, int numChannels)
     ring.setSize (numCh, (int) ringSize, false, false, false);
     frozenBuf.setSize (numCh, maxW, false, false, false);
 
+    maxGrainLen = (int) (maxGrainSeconds * sr) + 2;
+    grainSum.assign ((size_t) numCh, 0.0f);
+
     for (int o = minOrder; o <= maxOrder; ++o)
     {
         if (ffts[(size_t) o] == nullptr)
@@ -29,7 +32,7 @@ void StretchEngine::prepare (double sampleRate, int numChannels)
         w.resize ((size_t) W);
         double sumSq = 0.0;
 
-        // Fenêtre de PaulStretch : (1 - x^2)^1.25, x dans [-1, 1]
+        // Fenêtre de PaulStretch : (1 - x^2)^1.25
         for (int n = 0; n < W; ++n)
         {
             const double x = -1.0 + 2.0 * n / (double) (W - 1);
@@ -37,9 +40,6 @@ void StretchEngine::prepare (double sampleRate, int numChannels)
             w[(size_t) n] = (float) v;
             sumSq += v * v;
         }
-
-        // Compense la perte de niveau (fenêtre d'analyse + de synthèse,
-        // trames décorrélées) pour qu'à x1 le wet ait le niveau du dry.
         windowNorm[(size_t) o] = (float) (1.0 / std::sqrt (sumSq / W));
     }
 
@@ -58,8 +58,8 @@ void StretchEngine::prepare (double sampleRate, int numChannels)
         sinTab[(size_t) i] = (float) std::sin (ph);
     }
 
-    wetAmount.reset (sr, 0.08);
-    mixAmount.reset (sr, 0.05);
+    warpAmount.reset (sr, 0.03);
+    droneAmount.reset (sr, 0.05);
 
     reset();
 }
@@ -73,13 +73,17 @@ void StretchEngine::reset()
     writePos = 0;
     readPos = 0.0;
     live = true;
-    frozen = false;
     recordingPaused = false;
+    droneCaptured = false;
     outReadIdx = 0;
     samplesToNextFrame = 0;
+    samplesToNextGrain = 0;
 
-    wetAmount.setCurrentAndTargetValue (0.0f);
-    mixAmount.setCurrentAndTargetValue (1.0f);
+    for (auto& g : grains)
+        g.active = false;
+
+    warpAmount.setCurrentAndTargetValue (0.0f);
+    droneAmount.setCurrentAndTargetValue (0.0f);
 }
 
 float StretchEngine::readSource (int ch, juce::int64 index) const
@@ -90,29 +94,65 @@ float StretchEngine::readSource (int ch, juce::int64 index) const
     return ring.getReadPointer (ch)[index % ringSize];
 }
 
-void StretchEngine::captureFreeze()
+//==============================================================================
+void StretchEngine::spawnGrain()
+{
+    const int L = curGrainLen;
+    const int hop = L / 2;
+
+    for (auto& g : grains)
+    {
+        if (! g.active)
+        {
+            // Le grain se termine sur la tête de lecture : il ne lit jamais le futur.
+            g.start = (juce::int64) readPos - L;
+            g.length = L;
+            g.age = 0;
+            g.active = true;
+            break;
+        }
+    }
+
+    if (! live)
+    {
+        readPos += (double) hop / (double) curSlow;
+        readPos = juce::jmin (readPos, (double) writePos);
+    }
+
+    samplesToNextGrain = hop;
+}
+
+//==============================================================================
+void StretchEngine::captureDrone()
 {
     const int maxW = 1 << maxOrder;
-    const auto end = (juce::int64) readPos;
+
+    // Centre = milieu de ce que les grains jouent en ce moment.
+    const juce::int64 centre = (juce::int64) readPos - curGrainLen / 2;
+    juce::int64 start = centre - maxW / 2;
+    if (start + maxW > writePos)
+        start = writePos - maxW;
 
     for (int ch = 0; ch < numCh; ++ch)
     {
         auto* dst = frozenBuf.getWritePointer (ch);
         for (int n = 0; n < maxW; ++n)
-            dst[n] = readSource (ch, end - maxW + n);
+            dst[n] = readSource (ch, start + n);
     }
+
+    droneCenter = (int) (centre - start);
 }
 
-void StretchEngine::computeFrame()
+void StretchEngine::computeDroneFrame()
 {
     const int maxW = 1 << maxOrder;
     const int W = 1 << curOrder;
     const int half = W / 2;
     const auto& win = windows[(size_t) curOrder];
     auto& fft = *ffts[(size_t) curOrder];
-    const auto end = (juce::int64) readPos;
+    const int offset = juce::jlimit (0, maxW - W, droneCenter - half);
 
-    // Mêmes phases aléatoires sur tous les canaux : reste compatible mono.
+    // Mêmes phases aléatoires sur tous les canaux : compatible mono.
     for (int k = 0; k <= half; ++k)
     {
         rng ^= rng << 13;
@@ -124,26 +164,14 @@ void StretchEngine::computeFrame()
     for (int ch = 0; ch < numCh; ++ch)
     {
         float* d = fftData[(size_t) ch].data();
+        const float* src = frozenBuf.getReadPointer (ch) + offset;
         double energyIn = 0.0;
 
-        if (frozen)
+        for (int n = 0; n < W; ++n)
         {
-            const float* src = frozenBuf.getReadPointer (ch) + (maxW - W);
-            for (int n = 0; n < W; ++n)
-            {
-                const float x = src[n] * win[(size_t) n];
-                d[n] = x;
-                energyIn += (double) x * x;
-            }
-        }
-        else
-        {
-            for (int n = 0; n < W; ++n)
-            {
-                const float x = readSource (ch, end - W + n) * win[(size_t) n];
-                d[n] = x;
-                energyIn += (double) x * x;
-            }
+            const float x = src[n] * win[(size_t) n];
+            d[n] = x;
+            energyIn += (double) x * x;
         }
 
         if (energyIn < 1.0e-18)
@@ -152,22 +180,13 @@ void StretchEngine::computeFrame()
         std::fill (d + W, d + 2 * W, 0.0f);
         fft.performRealOnlyForwardTransform (d, true);
 
-        // On garde les amplitudes, on jette les phases.
         for (int k = 0; k <= half; ++k)
         {
             const float re = d[2 * k], im = d[2 * k + 1];
             const float mag = std::sqrt (re * re + im * im);
 
-            if (k == 0)
-            {
-                d[0] = 0.0f;
-                d[1] = 0.0f;
-            }
-            else if (k == half)
-            {
-                d[2 * k] = mag;
-                d[2 * k + 1] = 0.0f;
-            }
+            if (k == 0)            { d[0] = 0.0f; d[1] = 0.0f; }
+            else if (k == half)    { d[2 * k] = mag; d[2 * k + 1] = 0.0f; }
             else
             {
                 const auto p = phaseIdx[(size_t) k];
@@ -185,7 +204,6 @@ void StretchEngine::computeFrame()
         if (energyOut < 1.0e-24)
             continue;
 
-        // Normalisation par l'énergie : indépendante de l'échelle du moteur FFT.
         const float g = (float) std::sqrt (energyIn / energyOut) * windowNorm[(size_t) curOrder];
 
         auto* acc = outAcc.getWritePointer (ch);
@@ -193,59 +211,41 @@ void StretchEngine::computeFrame()
             acc[(outReadIdx + n) & outMask] += d[n] * win[(size_t) n] * g;
     }
 
-    if (! frozen && ! live)
-    {
-        readPos += (double) half / (double) curStretch;
-        readPos = juce::jmin (readPos, (double) writePos);
-    }
-
     samplesToNextFrame = half;
 }
 
+//==============================================================================
 void StretchEngine::process (juce::AudioBuffer<float>& buffer,
-                             float stretch, bool freeze, float windowSeconds, float mix)
+                             float slow, float grainSeconds, float drone, float smoothSeconds)
 {
     const int numSamples = buffer.getNumSamples();
     const int chans = juce::jmin (buffer.getNumChannels(), numCh);
     const int maxW = 1 << maxOrder;
 
-    stretch = juce::jlimit (1.0f, 100000.0f, stretch);
-    const int targetOrder = orderForSeconds (windowSeconds, sr);
+    slow = juce::jlimit (1.0f, 100000.0f, slow);
+    drone = juce::jlimit (0.0f, 1.0f, drone);
+    const int grainLen = juce::jlimit (64, maxGrainLen, (int) (grainSeconds * sr)) & ~1;
+    const int targetOrder = orderForSeconds (smoothSeconds, sr);
 
-    // --- Freeze on / off ---
-    if (freeze && ! frozen)
-    {
-        if (live)
-            readPos = (double) writePos;
-
-        captureFreeze();
-        frozen = true;
-        live = false;
-    }
-    else if (! freeze && frozen)
-    {
-        frozen = false;
-
-        // Si le freeze a duré plus que la mémoire, le son d'origine n'existe plus :
-        // on repart du direct.
-        if ((juce::int64) readPos - maxW < writePos - ringSize)
-            readPos = (double) writePos;
-    }
-
-    // --- Courbe du fondu automatique : dry à x1, 100 % stretch dès x2 ---
-    float t = std::log2 (stretch);
+    // Ralenti : son direct à x1, warp complet dès x1.25
+    float t = std::log (slow) / std::log (1.25f);
     t = juce::jlimit (0.0f, 1.0f, t);
     t = t * t * (3.0f - 2.0f * t);
+    warpAmount.setTargetValue (t);
 
-    const float target = frozen ? 1.0f : t;
-    wetAmount.setTargetValue (target);
-    mixAmount.setTargetValue (juce::jlimit (0.0f, 1.0f, mix));
+    // Drone : capture de l'instant au moment où le potard quitte 0
+    if (drone > 0.0005f && ! droneCaptured)
+    {
+        curGrainLen = grainLen;
+        captureDrone();
+        droneCaptured = true;
+        outAcc.clear();
+        samplesToNextFrame = 0;
+    }
+    droneAmount.setTargetValue (drone);
 
-    // --- Mémoire : pendant un freeze, la fenêtre est copiée, on peut continuer
-    //     d'enregistrer. Sinon on ne doit pas écraser le son sous la tête. ---
-    if (frozen)
-        recordingPaused = false;
-    else if (! live && writePos + numSamples - ringSize > (juce::int64) readPos - maxW)
+    // Mémoire : ne pas écraser le son sous la tête de lecture
+    if (! live && writePos + numSamples - ringSize > (juce::int64) readPos - maxW)
         recordingPaused = true;
 
     for (int i = 0; i < numSamples; ++i)
@@ -258,44 +258,71 @@ void StretchEngine::process (juce::AudioBuffer<float>& buffer,
             ++writePos;
         }
 
-        const float a = wetAmount.getNextValue();
-        const float m = mixAmount.getNextValue();
+        const float a = warpAmount.getNextValue();
+        const float d = droneAmount.getNextValue();
 
-        if (! frozen)
+        // Direct tant que la couche Ralenti est totalement fermée
+        if (t <= 0.0f && a < 1.0e-4f)
         {
-            if (target <= 0.0f && a < 1.0e-4f)
-            {
-                live = true;
-                recordingPaused = false;
-            }
-            else
-            {
-                live = false;
-            }
+            live = true;
+            recordingPaused = false;
+        }
+        else
+        {
+            live = false;
         }
 
         if (live)
             readPos = (double) writePos;
 
-        if (--samplesToNextFrame <= 0)
+        // Libère le drone quand il est complètement redescendu
+        if (droneCaptured && drone <= 0.0005f && d < 1.0e-4f)
+            droneCaptured = false;
+
+        // --- Grains ---
+        if (--samplesToNextGrain <= 0)
         {
-            curStretch = stretch;
-            curOrder = targetOrder;
-            computeFrame();
+            curSlow = slow;
+            curGrainLen = grainLen;
+            spawnGrain();
         }
 
-        const float w = a * m;
-        const float dryG = std::cos (w * juce::MathConstants<float>::halfPi);
-        const float wetG = std::sin (w * juce::MathConstants<float>::halfPi);
+        std::fill (grainSum.begin(), grainSum.end(), 0.0f);
+        for (auto& g : grains)
+        {
+            if (! g.active)
+                continue;
+
+            const float w = 0.5f - 0.5f * std::cos (juce::MathConstants<float>::twoPi * (float) g.age / (float) g.length);
+            const auto idx = g.start + g.age;
+            for (int ch = 0; ch < numCh; ++ch)
+                grainSum[(size_t) ch] += readSource (ch, idx) * w;
+
+            if (++g.age >= g.length)
+                g.active = false;
+        }
+
+        // --- Drone ---
+        if (droneCaptured && --samplesToNextFrame <= 0)
+        {
+            curOrder = targetOrder;
+            computeDroneFrame();
+        }
+
+        const float dryG   = std::cos (a * juce::MathConstants<float>::halfPi);
+        const float warpG  = std::sin (a * juce::MathConstants<float>::halfPi);
+        const float layerG = std::cos (d * juce::MathConstants<float>::halfPi);
+        const float droneG = std::sin (d * juce::MathConstants<float>::halfPi);
 
         for (int ch = 0; ch < chans; ++ch)
         {
             auto* acc = outAcc.getWritePointer (ch);
-            const float wet = acc[outReadIdx];
+            const float droneS = acc[outReadIdx];
             acc[outReadIdx] = 0.0f;
 
             auto* io = buffer.getWritePointer (ch);
-            io[i] = io[i] * dryG + wet * wetG;
+            const float layer = io[i] * dryG + grainSum[(size_t) ch] * warpG;
+            io[i] = layer * layerG + droneS * droneG;
         }
 
         for (int ch = chans; ch < numCh; ++ch)
@@ -306,4 +333,5 @@ void StretchEngine::process (juce::AudioBuffer<float>& buffer,
 
     lagSeconds.store ((float) (((double) writePos - readPos) / sr));
     memoryFull.store (recordingPaused);
+    droneHeld.store (droneCaptured);
 }

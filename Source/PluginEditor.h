@@ -29,16 +29,13 @@ private:
     RalentirProcessor& proc;
     RalentirLook look;
 
-    juce::Slider stretch, mix;
-    juce::TextButton freeze { "FREEZE" };
+    juce::Slider slow, drone, grain;
     juce::ComboBox smooth;
-    juce::Label stretchLabel, mixLabel, smoothLabel, status;
+    juce::Label slowLabel, droneLabel, grainLabel, smoothLabel, status;
 
     using SA = juce::AudioProcessorValueTreeState::SliderAttachment;
-    using BA = juce::AudioProcessorValueTreeState::ButtonAttachment;
     using CA = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
-    std::unique_ptr<SA> stretchAtt, mixAtt;
-    std::unique_ptr<BA> freezeAtt;
+    std::unique_ptr<SA> slowAtt, droneAtt, grainAtt;
     std::unique_ptr<CA> smoothAtt;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (RalentirEditor)

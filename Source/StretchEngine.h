@@ -7,81 +7,92 @@
 #include <vector>
 
 /*
-    Moteur d'étirement extrême en temps réel, d'après l'algorithme PaulStretch
-    (Nasca Octavian Paul) : fenêtre FFT, phases randomisées, overlap-add.
+    Générateur de ralenti + drone, en temps réel sur l'audio qui entre dans l'effet.
 
-    Différence avec PaulXStretch : la source est l'audio qui ENTRE dans l'effet.
     Tout ce qui arrive est enregistré dans un tampon ; une tête de lecture le relit.
 
-      - Stretch = 1   -> la tête suit le direct, on entend le son sec (dry).
-      - Stretch > 1   -> la tête prend du retard et avance à 1/stretch.
-      - Freeze        -> la tête s'arrête, la fenêtre courante est figée et
-                         re-synthétisée à l'infini.
-      - Retour à x1   -> fondu vers le dry, puis la tête se recale sur le direct.
+    Couche 1 - RALENTI (warp granulaire, façon warp extrême d'Ableton)
+      Des grains de taille fixe sont relus à vitesse normale (hauteur conservée)
+      pendant que la tête de lecture avance à 1/ralenti. Plus on ralentit, plus les
+      grains se répètent : son déformé, métallique, dissonant.
+      Ralenti = x1 -> son direct, intact.
+
+    Couche 2 - DRONE (PaulStretch figé)
+      Quand Drone quitte 0, l'instant où se trouve la tête est capturé sur l'audio
+      d'origine (vitesse réelle, pas la version warpée) et re-synthétisé à l'infini
+      par l'algorithme PaulStretch (FFT, phases aléatoires). Le potard Drone fait
+      le fondu de la couche Ralenti vers ce drone.
+
+    Retour : Drone à 0 + Ralenti à x1 -> fondu, la tête se recale sur le direct.
 */
 class StretchEngine
 {
 public:
     static constexpr int minOrder = 9;    // 512 échantillons
     static constexpr int maxOrder = 18;   // 262144 échantillons
-    static constexpr double ringSeconds = 300.0;  // 5 min de mémoire
+    static constexpr double ringSeconds = 300.0;
+    static constexpr double maxGrainSeconds = 0.25;
 
     void prepare (double sampleRate, int numChannels);
     void reset();
 
     void process (juce::AudioBuffer<float>& buffer,
-                  float stretch, bool freeze, float windowSeconds, float mix);
+                  float slow, float grainSeconds, float drone, float smoothSeconds);
 
-    // Infos pour l'interface (lues depuis le thread UI)
+    // Infos pour l'interface
     std::atomic<float> lagSeconds { 0.0f };
     std::atomic<bool>  memoryFull { false };
+    std::atomic<bool>  droneHeld  { false };
 
     static int orderForSeconds (double seconds, double sampleRate);
 
 private:
-    void computeFrame();
     float readSource (int ch, juce::int64 index) const;
-    void captureFreeze();
+    void spawnGrain();
+    void captureDrone();
+    void computeDroneFrame();
 
     double sr = 44100.0;
     int numCh = 2;
 
-    // Tampon d'entrée circulaire
+    // Tampon d'entrée
     juce::AudioBuffer<float> ring;
     juce::int64 ringSize = 0;
-    juce::int64 writePos = 0;        // nb absolu d'échantillons enregistrés
+    juce::int64 writePos = 0;
     bool recordingPaused = false;
 
-    // Tête de lecture (position absolue = fin de la fenêtre d'analyse)
+    // Tête de lecture
     double readPos = 0.0;
     bool live = true;
 
-    // Freeze : copie de la fenêtre max qui se termine à readPos
-    bool frozen = false;
-    juce::AudioBuffer<float> frozenBuf;
+    // Grains (couche Ralenti)
+    struct Grain { juce::int64 start = 0; int length = 0; int age = 0; bool active = false; };
+    std::array<Grain, 8> grains;
+    int samplesToNextGrain = 0;
+    int curGrainLen = 4096;
+    int maxGrainLen = 12000;
+    float curSlow = 1.0f;
+    std::vector<float> grainSum;
 
-    // FFT et fenêtres
+    // Drone (PaulStretch figé)
+    bool droneCaptured = false;
+    juce::AudioBuffer<float> frozenBuf;
+    int droneCenter = 0;
     std::array<std::unique_ptr<juce::dsp::FFT>, maxOrder + 1> ffts;
     std::array<std::vector<float>, maxOrder + 1> windows;
     std::array<float, maxOrder + 1> windowNorm {};
     std::vector<std::vector<float>> fftData;
     std::vector<juce::uint16> phaseIdx;
-
-    // Overlap-add de sortie
     juce::AudioBuffer<float> outAcc;
     int outMask = 0;
     int outReadIdx = 0;
     int samplesToNextFrame = 0;
-
-    // Paramètres figés au moment d'un calcul de trame
-    float curStretch = 1.0f;
     int curOrder = 14;
 
-    // Phases aléatoires
     static constexpr int phaseTableSize = 4096;
     std::vector<float> cosTab, sinTab;
     juce::uint32 rng = 0x9E3779B9u;
 
-    // Fondu dry/wet
-    juce::SmoothedValue<float> wetAmount, mixAmount;
+    // Fondus
+    juce::SmoothedValue<float> warpAmount, droneAmount;
 };

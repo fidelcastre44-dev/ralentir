@@ -1,27 +1,23 @@
 # Ralentir
 
-Effet AU / VST3 pour Mac : étirement extrême en temps réel (algorithme PaulStretch)
-de l'audio qui entre dans l'effet. Pensé pour être piloté par automation dans Live.
+Effet AU / VST3 pour Mac : générateur de ralenti + drone, piloté par automation dans Live.
+Il travaille sur l'audio qui entre dans l'effet (le sample de ta piste).
 
 ## Réglages
 
 | Paramètre | Rôle |
 |---|---|
-| **Stretch** | x1 → x10 000, courbe logarithmique (milieu de course ≈ x100). À x1 on entend le son normal ; le passage au son étiré se fait en fondu entre x1 et x2. |
-| **Freeze** | Fige l'instant courant et le tient à l'infini. |
-| **Smooth** | Taille de la fenêtre FFT (0.05 s → 3.2 s). Petit = plus net, grand = nappe plus lisse. Défaut 0.4 s. |
-| **Mix** | Quantité maximale de son étiré (100 % par défaut). |
+| **Ralenti** | x1 → x10 000 (courbe log). Ralentissement granulaire façon warp extrême d'Ableton : déformé, dissonant. À x1 = son direct intact. |
+| **Drone** | 0 → 100 %. Dès qu'il quitte 0, l'instant joué est figé sur l'audio d'origine (vitesse réelle) et re-synthétisé en drone PaulStretch. Le potard fait le fondu Ralenti → drone. |
+| **Grain** | Taille des grains du ralenti (10 → 250 ms). Petit = plus métallique / buzz, grand = plus « bégaiement ». |
+| **Smooth** | Taille de la fenêtre du drone (0.05 → 3.2 s). Petit = drone plus précis sur l'instant, grand = plus lisse. |
 
 ## Utilisation
 
-1. Mets *Ralentir* sur la piste audio qui contient ton sample.
-2. Automatise **Stretch** : l'instant où tu quittes x1 est l'instant qui sera ralenti.
-3. Active **Freeze** quand tu veux tenir le son.
-4. Remets Stretch à x1 (et Freeze off) : fondu court et retour au direct.
-
-L'effet garde jusqu'à 5 minutes de retard en mémoire. Au-delà (sans freeze), il arrête
-d'enregistrer l'entrée et l'indique (« mémoire pleine ») jusqu'au prochain retour à x1.
-Le freeze, lui, peut durer indéfiniment.
+1. Mets *Ralentir* sur la piste audio de ton sample.
+2. Automatise **Ralenti** de x1 vers le haut : le son ralentit et se déforme.
+3. Quand c'est assez ralenti, monte **Drone** : l'instant entendu se fige et le vrai drone s'installe.
+4. Pour revenir : Drone à 0 et Ralenti à x1 → retour au direct.
 
 ## Installation (Mac)
 

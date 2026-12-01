@@ -43,21 +43,23 @@ juce::AudioProcessorValueTreeState::ParameterLayout RalentirProcessor::createLay
         [logMax] (float, float, float s) { return std::log (juce::jmax (1.0f, s)) / logMax; });
 
     p.push_back (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID { "stretch", 1 }, "Stretch", stretchRange, 1.0f,
+        juce::ParameterID { "slow", 1 }, "Ralenti", stretchRange, 1.0f,
         juce::AudioParameterFloatAttributes()
             .withStringFromValueFunction (stretchToText)
             .withValueFromStringFunction (textToStretch)));
 
-    p.push_back (std::make_unique<juce::AudioParameterBool> (
-        juce::ParameterID { "freeze", 1 }, "Freeze", false));
+    p.push_back (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID { "drone", 1 }, "Drone", juce::NormalisableRange<float> (0.0f, 1.0f), 0.0f,
+        juce::AudioParameterFloatAttributes()
+            .withStringFromValueFunction ([] (float v, int) { return juce::String (juce::roundToInt (v * 100.0f)) + " %"; })));
+
+    p.push_back (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID { "grain", 1 }, "Grain", juce::NormalisableRange<float> (10.0f, 250.0f, 0.0f, 0.5f), 80.0f,
+        juce::AudioParameterFloatAttributes()
+            .withStringFromValueFunction ([] (float v, int) { return juce::String (juce::roundToInt (v)) + " ms"; })));
 
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
         juce::ParameterID { "smooth", 1 }, "Smooth", smoothChoices(), 3));
-
-    p.push_back (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID { "mix", 1 }, "Mix", juce::NormalisableRange<float> (0.0f, 1.0f), 1.0f,
-        juce::AudioParameterFloatAttributes()
-            .withStringFromValueFunction ([] (float v, int) { return juce::String (juce::roundToInt (v * 100.0f)) + " %"; })));
 
     return { p.begin(), p.end() };
 }
@@ -68,10 +70,10 @@ RalentirProcessor::RalentirProcessor()
                           .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "RalentirState", createLayout())
 {
-    stretchParam = apvts.getRawParameterValue ("stretch");
-    freezeParam  = apvts.getRawParameterValue ("freeze");
-    smoothParam  = apvts.getRawParameterValue ("smooth");
-    mixParam     = apvts.getRawParameterValue ("mix");
+    slowParam   = apvts.getRawParameterValue ("slow");
+    droneParam  = apvts.getRawParameterValue ("drone");
+    grainParam  = apvts.getRawParameterValue ("grain");
+    smoothParam = apvts.getRawParameterValue ("smooth");
 }
 
 bool RalentirProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -95,10 +97,10 @@ void RalentirProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         buffer.clear (ch, 0, buffer.getNumSamples());
 
     engine.process (buffer,
-                    stretchParam->load(),
-                    freezeParam->load() > 0.5f,
-                    smoothSeconds ((int) smoothParam->load()),
-                    mixParam->load());
+                    slowParam->load(),
+                    grainParam->load() * 0.001f,
+                    droneParam->load(),
+                    smoothSeconds ((int) smoothParam->load()));
 }
 
 juce::AudioProcessorEditor* RalentirProcessor::createEditor()

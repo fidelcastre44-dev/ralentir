@@ -83,18 +83,16 @@ RalentirEditor::RalentirEditor (RalentirProcessor& p)
 {
     setLookAndFeel (&look);
 
-    stretch.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
-    stretch.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 120, 26);
-    stretch.setDoubleClickReturnValue (true, 1.0);
-    addAndMakeVisible (stretch);
-
-    mix.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
-    mix.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 60, 18);
-    mix.setDoubleClickReturnValue (true, 1.0);
-    addAndMakeVisible (mix);
-
-    freeze.setClickingTogglesState (true);
-    addAndMakeVisible (freeze);
+    auto setupKnob = [this] (juce::Slider& k, bool big, double reset)
+    {
+        k.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+        k.setTextBoxStyle (juce::Slider::TextBoxBelow, false, big ? 120 : 70, big ? 26 : 18);
+        k.setDoubleClickReturnValue (true, reset);
+        addAndMakeVisible (k);
+    };
+    setupKnob (slow, true, 1.0);
+    setupKnob (drone, true, 0.0);
+    setupKnob (grain, false, 80.0);
 
     smooth.addItemList (RalentirProcessor::smoothChoices(), 1);
     addAndMakeVisible (smooth);
@@ -107,8 +105,9 @@ RalentirEditor::RalentirEditor (RalentirProcessor& p)
         l.setFont (juce::FontOptions (12.0f));
         addAndMakeVisible (l);
     };
-    setupLabel (stretchLabel, "STRETCH");
-    setupLabel (mixLabel, "MIX");
+    setupLabel (slowLabel, "RALENTI");
+    setupLabel (droneLabel, "DRONE");
+    setupLabel (grainLabel, "GRAIN");
     setupLabel (smoothLabel, "SMOOTH");
 
     status.setJustificationType (juce::Justification::centredRight);
@@ -116,12 +115,12 @@ RalentirEditor::RalentirEditor (RalentirProcessor& p)
     status.setColour (juce::Label::textColourId, colours::dim);
     addAndMakeVisible (status);
 
-    stretchAtt = std::make_unique<SA> (proc.apvts, "stretch", stretch);
-    mixAtt     = std::make_unique<SA> (proc.apvts, "mix", mix);
-    freezeAtt  = std::make_unique<BA> (proc.apvts, "freeze", freeze);
-    smoothAtt  = std::make_unique<CA> (proc.apvts, "smooth", smooth);
+    slowAtt   = std::make_unique<SA> (proc.apvts, "slow", slow);
+    droneAtt  = std::make_unique<SA> (proc.apvts, "drone", drone);
+    grainAtt  = std::make_unique<SA> (proc.apvts, "grain", grain);
+    smoothAtt = std::make_unique<CA> (proc.apvts, "smooth", smooth);
 
-    setSize (480, 300);
+    setSize (520, 330);
     startTimerHz (15);
 }
 
@@ -144,26 +143,28 @@ void RalentirEditor::paint (juce::Graphics& g)
 
 void RalentirEditor::resized()
 {
-    status.setBounds (getWidth() - 260, 14, 240, 24);
+    status.setBounds (getWidth() - 300, 14, 280, 24);
 
     auto area = getLocalBounds().withTrimmedTop (50).reduced (24);
 
-    auto left = area.removeFromLeft (230);
-    stretchLabel.setBounds (left.removeFromTop (18));
-    stretch.setBounds (left);
+    auto bottom = area.removeFromBottom (64);
+    auto top = area;
 
-    area.removeFromLeft (20);
-    freeze.setBounds (area.removeFromTop (70));
-    area.removeFromTop (16);
+    auto left = top.removeFromLeft (top.getWidth() / 2).reduced (8, 0);
+    slowLabel.setBounds (left.removeFromTop (18));
+    slow.setBounds (left);
 
-    auto bottom = area;
-    auto smoothArea = bottom.removeFromLeft (bottom.getWidth() / 2).reduced (4, 0);
-    smoothLabel.setBounds (smoothArea.removeFromTop (18));
-    smooth.setBounds (smoothArea.removeFromTop (28));
+    auto right = top.reduced (8, 0);
+    droneLabel.setBounds (right.removeFromTop (18));
+    drone.setBounds (right);
 
-    auto mixArea = bottom.reduced (4, 0);
-    mixLabel.setBounds (mixArea.removeFromTop (18));
-    mix.setBounds (mixArea);
+    auto bl = bottom.removeFromLeft (bottom.getWidth() / 2).reduced (40, 0);
+    grainLabel.setBounds (bl.removeFromTop (16));
+    grain.setBounds (bl);
+
+    auto br = bottom.reduced (40, 0);
+    smoothLabel.setBounds (br.removeFromTop (16));
+    smooth.setBounds (br.removeFromTop (26));
 }
 
 void RalentirEditor::timerCallback()
@@ -171,12 +172,13 @@ void RalentirEditor::timerCallback()
     const float lag = proc.engine.lagSeconds.load();
     juce::String s;
 
-    if (freeze.getToggleState())
-        s = "freeze";
-    else if (lag < 0.05f)
+    if (lag < 0.05f)
         s = "direct";
     else
         s = "retard " + juce::String (lag, 1) + " s";
+
+    if (proc.engine.droneHeld.load())
+        s << juce::String::fromUTF8 ("  \xc2\xb7  drone fig\xc3\xa9");
 
     if (proc.engine.memoryFull.load())
         s << juce::String::fromUTF8 ("  \xc2\xb7  m\xc3\xa9moire pleine");

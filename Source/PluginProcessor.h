@@ -41,10 +41,10 @@ public:
     StretchEngine engine;
 
 private:
-    std::atomic<float>* stretchParam = nullptr;
-    std::atomic<float>* freezeParam = nullptr;
+    std::atomic<float>* slowParam = nullptr;
+    std::atomic<float>* droneParam = nullptr;
+    std::atomic<float>* grainParam = nullptr;
     std::atomic<float>* smoothParam = nullptr;
-    std::atomic<float>* mixParam = nullptr;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (RalentirProcessor)
 };

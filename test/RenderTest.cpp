@@ -42,19 +42,19 @@ int main (int argc, char** argv)
         const int n = juce::jmin (block, total - pos);
         const double t = pos / sr;
 
-        // Automation
-        float stretch = 1.0f;
-        bool freeze = false;
-        if (t >= 4.0 && t < 8.0)  stretch = std::pow (10000.0f, (float) ((t - 4.0) / 4.0));
-        if (t >= 8.0 && t < 16.0) stretch = 10000.0f;
-        if (t >= 12.0 && t < 16.0) freeze = true;
-        // 16 s : retour à x1, freeze off -> doit revenir au direct
+        // Automation : ralenti 3->7 s, drone 10->12 s, retour 15->17 s
+        float slow = 1.0f, drone = 0.0f;
+        if (t >= 3.0 && t < 7.0)   slow = std::pow (10000.0f, (float) ((t - 3.0) / 4.0));
+        if (t >= 7.0 && t < 15.0)  slow = 10000.0f;
+        if (t >= 10.0 && t < 12.0) drone = (float) ((t - 10.0) / 2.0);
+        if (t >= 12.0 && t < 15.0) drone = 1.0f;
+        if (t >= 15.0 && t < 17.0) { drone = (float) (1.0 - (t - 15.0) / 2.0); }
 
         juce::AudioBuffer<float> buf (2, n);
         for (int ch = 0; ch < 2; ++ch)
             buf.copyFrom (ch, 0, input, ch, pos, n);
 
-        engine.process (buf, stretch, freeze, 0.4f, 1.0f);
+        engine.process (buf, slow, 0.08f, drone, 0.4f);
 
         for (int ch = 0; ch < 2; ++ch)
         {
