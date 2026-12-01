@@ -137,6 +137,10 @@ void RalentirEditor::paint (juce::Graphics& g)
     g.setFont (juce::FontOptions (18.0f, juce::Font::bold));
     g.drawText ("RALENTIR", 20, 14, 200, 24, juce::Justification::centredLeft);
 
+    g.setColour (colours::dim);
+    g.setFont (juce::FontOptions (11.0f));
+    g.drawText ("v" JucePlugin_VersionString, 122, 18, 60, 18, juce::Justification::centredLeft);
+
     g.setColour (colours::panel);
     g.fillRoundedRectangle (getLocalBounds().toFloat().withTrimmedTop (50.0f).reduced (12.0f), 14.0f);
 }
